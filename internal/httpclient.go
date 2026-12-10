@@ -142,6 +142,45 @@ func extractMessageFromMap(m map[string]any) string {
 	return ""
 }
 
+func extractErrorCode(body []byte) string {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return ""
+	}
+	return extractCodeFromMap(payload)
+}
+
+func extractCodeFromMap(m map[string]any) string {
+	if val, ok := m["code"]; ok && val != nil {
+		if s := formatCodeValue(val); s != "" {
+			return s
+		}
+	}
+	if errObj, ok := m["error"].(map[string]any); ok {
+		return extractCodeFromMap(errObj)
+	}
+	return ""
+}
+
+func formatCodeValue(val any) string {
+	switch v := val.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case json.Number:
+		return strings.TrimSpace(v.String())
+	default:
+		return ""
+	}
+}
+
 // HTTPConfig 定义共享 HTTP 客户端的超时、重试退避与报文尺寸防护参数。
 type HTTPConfig struct {
 	Provider         string        // 搜索源名称，用于构造 APIError
@@ -357,6 +396,7 @@ func (c *Client) doOnce(ctx context.Context, method, endpoint string, headers ma
 	return nil, statusCode, after, retry, &APIError{
 		Provider:   c.provider,
 		StatusCode: statusCode,
+		Code:       extractErrorCode(raw),
 		Message:    msg,
 	}
 }

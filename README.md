@@ -1,6 +1,6 @@
 # omnifetch
 
-为 [OmniSerp](https://github.com/plexusone/omniserp)（`omniserp.Engine` 接口）补齐三个常用搜索与网页抓取 Provider Adapter：**博查（Bocha）**、**Tavily**、**Jina**，并提供生产级、并发安全的顶层聚合客户端 `Aggregator`（支持 Failover 故障切换、Fan-Out 并发合并、URL 去重、多策略重排与可选内存 TTL 缓存）。
+为 [OmniSerp](https://github.com/plexusone/omniserp)（`omniserp.Engine` 接口）补齐四个常用搜索与网页抓取 Provider Adapter：**博查（Bocha）**、**Tavily**、**Jina**、**智谱（Zhipu）**，并提供生产级、并发安全的顶层聚合客户端 `Aggregator`（支持 Failover 故障切换、Fan-Out 并发合并、URL 去重、多策略重排与可选内存 TTL 缓存）。
 
 ## 设计特点
 
@@ -27,21 +27,21 @@ go get github.com/gtkit/omnifetch
 
 ## Provider 能力矩阵
 
-| 能力 / `omniserp.Engine` 方法 | Bocha（博查） | Tavily | Jina |
-|---|---|---|---|
-| Web 搜索 (`Search`) | ✅ `/v1/web-search` | ✅ `/search` (`topic=general`) | ✅ `s.jina.ai` |
-| 新闻搜索 (`SearchNews`) | ❌ `ErrOperationNotSupported` | ✅ `/search` (`topic=news`) | ❌ `ErrOperationNotSupported` |
-| 网页正文转 Markdown (`ScrapeWebpage`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ✅ `r.jina.ai` |
-| LLM 摘要回答 (`AnswerBox`) | ❌ | ✅ (`include_answer=true`) | ❌ |
-| 图片搜索 (`SearchImages`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 视频搜索 (`SearchVideos`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 地点搜索 (`SearchPlaces`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 地图搜索 (`SearchMaps`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 评价搜索 (`SearchReviews`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 购物搜索 (`SearchShopping`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 学术搜索 (`SearchScholar`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 视觉识图 (`SearchLens`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
-| 搜索建议 (`SearchAutocomplete`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 能力 / `omniserp.Engine` 方法 | Bocha（博查） | Tavily | Jina | Zhipu（智谱） |
+|---|---|---|---|---|
+| Web 搜索 (`Search`) | ✅ `/v1/web-search` | ✅ `/search` (`topic=general`) | ✅ `s.jina.ai` | ✅ `/api/paas/v4/web_search` |
+| 新闻搜索 (`SearchNews`) | ❌ `ErrOperationNotSupported` | ✅ `/search` (`topic=news`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 网页正文转 Markdown (`ScrapeWebpage`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ✅ `r.jina.ai` | ❌ `ErrOperationNotSupported` |
+| LLM 摘要回答 (`AnswerBox`) | ❌ | ✅ (`include_answer=true`) | ❌ | ❌ |
+| 图片搜索 (`SearchImages`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 视频搜索 (`SearchVideos`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 地点搜索 (`SearchPlaces`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 地图搜索 (`SearchMaps`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 评价搜索 (`SearchReviews`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 购物搜索 (`SearchShopping`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 学术搜索 (`SearchScholar`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 视觉识图 (`SearchLens`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
+| 搜索建议 (`SearchAutocomplete`) | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` | ❌ `ErrOperationNotSupported` |
 
 ---
 
@@ -57,6 +57,10 @@ go get github.com/gtkit/omnifetch
 | **Jina** | `JINA_API_KEY` | ✅ | - | Jina Bearer API Key（无 Key 会被 `s.jina.ai` 拦截） |
 | **Jina** | `JINA_BASE_URL` | ❌ | `https://s.jina.ai` | 搜索接口基础地址 |
 | **Jina** | `JINA_READER_BASE_URL` | ❌ | `https://r.jina.ai` | 网页正文抓取（Reader）基础地址 |
+| **Zhipu** | `ZHIPU_API_KEY` | ✅ | - | 智谱开放平台 Bearer API Key |
+| **Zhipu** | `ZHIPU_BASE_URL` | ❌ | `https://open.bigmodel.cn` | 自定义智谱端点（或内网网关地址） |
+| **Zhipu** | `ZHIPU_SEARCH_ENGINE` | ❌ | `search_std` | `search_std` / `search_pro` / `search_pro_sogou` / `search_pro_quark` |
+| **Zhipu** | `ZHIPU_CONTENT_SIZE` | ❌ | `medium` | `medium`（摘要）或 `high`（详细正文） |
 
 ---
 
@@ -163,7 +167,7 @@ if err == nil {
 
 - **未支持方法**：调用适配器未支持的方法时返回包装后的 `ErrOperationNotSupported`，可用 `errors.Is(err, omnifetch.ErrOperationNotSupported)` 或 `errors.Is(err, omniserpclient.ErrOperationNotSupported)` 判断。
 - **定位失败源与状态码**：聚合器返回的失败信息统一包装为 `*omnifetch.ProviderError`，可通过 Go 1.26+ `errors.AsType[*omnifetch.ProviderError](err)` 提取 `Provider`、`StatusCode` 与上游原始 `Message`。
-- **扩展字段读取**：所有适配器均将上游原始 JSON 保留在 `omniserp.SearchResult.Raw`，可通过 `bocha.ParseRaw(raw)`、`tavily.ParseRaw(raw)`、`jina.ParseSearchRaw(raw)` 读取 `siteIcon`、`score`、`tokens` 等扩展字段。
+- **扩展字段读取**：所有适配器均将上游原始 JSON 保留在 `omniserp.SearchResult.Raw`，可通过 `bocha.ParseRaw(raw)`、`tavily.ParseRaw(raw)`、`jina.ParseSearchRaw(raw)`、`zhipu.ParseRaw(raw)` 读取 `siteIcon`、`score`、`tokens`、`icon`/`media`/`refer` 等扩展字段。
 
 ---
 
@@ -186,6 +190,9 @@ omnifetch/
 ├── jina/
 │   ├── jina.go          # Jina 搜索(s.jina.ai) + 抓取(r.jina.ai)
 │   └── jina_test.go
+├── zhipu/
+│   ├── zhipu.go         # 智谱 Web Search 实现、Config、FromEnv、归一化
+│   └── zhipu_test.go
 ├── internal/
 │   ├── httpclient.go    # 超时/重试/退避/字节限制并发安全 HTTP 客户端
 │   ├── httpclient_test.go
