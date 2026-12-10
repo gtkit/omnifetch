@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"github.com/plexusone/omniserp"
 	omniserpclient "github.com/plexusone/omniserp/client"
 
+	json "github.com/gtkit/json/v2"
 	"github.com/gtkit/omnifetch/internal"
 )
 

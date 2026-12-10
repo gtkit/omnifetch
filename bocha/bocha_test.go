@@ -1,7 +1,6 @@
 package bocha
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"github.com/plexusone/omniserp"
 	omniserpclient "github.com/plexusone/omniserp/client"
 
+	json "github.com/gtkit/json/v2"
 	"github.com/gtkit/omnifetch/internal"
 )
 

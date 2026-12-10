@@ -4,7 +4,7 @@
 
 ## 设计特点
 
-- **极简外部依赖**：`go.mod` 仅引入 `github.com/plexusone/omniserp` 作为接口契约依赖；HTTP 传输基于标准库 `net/http`，JSON 编解码基于标准库 `encoding/json`（保持公共小库最小依赖边界，不引入重型配置绑定或依赖注入框架）。
+- **gtkit 原生基础设施**：仅引入 `github.com/plexusone/omniserp`（接口契约）、`github.com/gtkit/httpc`（零传递依赖的并发安全 HTTP 客户端）与 `github.com/gtkit/json/v2`（默认使用标准库后端，业务方也可按需通过 build tags 切换 `sonic` / `go_json` / `jsoniter` / `jsonv2` 后端），不引入重型配置绑定或依赖注入框架。
 - **显式配置**：全部参数通过显式 `Config` 结构体或 `FromEnv()` / `ConfigFromEnv()` 环境变量函数注入。
 - **生产级 HTTP 防护**：
   - 绑定 `context.Context` 超时控制与默认连接池参数；

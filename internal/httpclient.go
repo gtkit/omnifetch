@@ -5,10 +5,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -16,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gtkit/httpc"
+	json "github.com/gtkit/json/v2"
 )
 
 const (
@@ -40,8 +41,8 @@ var (
 	ErrEmptyQuery = errors.New("omnifetch: query is empty")
 	// ErrRequestTooLarge 表示序列化的请求体超过配置的最大字节限制。
 	ErrRequestTooLarge = errors.New("omnifetch: request body exceeds max bytes")
-	// ErrResponseTooLarge 表示上游返回的响应体超过配置的最大字节限制。
-	ErrResponseTooLarge = errors.New("omnifetch: response body exceeds max bytes")
+	// ErrResponseTooLarge 表示上游返回的响应体超过配置的最大字节限制，直接复用 httpc.ErrResponseTooLarge。
+	ErrResponseTooLarge = httpc.ErrResponseTooLarge
 )
 
 // APIError 统一承载单个搜索源的调用失败详情，便于定位 provider、HTTP 状态码与原始错误消息。
@@ -163,10 +164,10 @@ type Client struct {
 	maxBackoff       time.Duration
 	maxRequestBytes  int64
 	maxResponseBytes int64
-	httpClient       *http.Client
+	httpClient       *httpc.Client
 }
 
-// NewClient 根据配置构造并发安全的共享 HTTP 客户端。
+// NewClient 根据配置构造基于 github.com/gtkit/httpc 与 github.com/gtkit/json/v2 的并发安全 HTTP 客户端。
 // 当未传入自定义 HTTPClient 时，会创建带有显式拨号、TLS、响应头超时及连接池上限的独立实例。
 func NewClient(cfg HTTPConfig) *Client {
 	timeout := cfg.Timeout
@@ -199,23 +200,29 @@ func NewClient(cfg HTTPConfig) *Client {
 		maxResp = DefaultMaxResponseBytes
 	}
 
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Transport: &http.Transport{
-				Proxy: http.ProxyFromEnvironment,
-				DialContext: (&net.Dialer{
-					Timeout:   10 * time.Second,
-					KeepAlive: 30 * time.Second,
-				}).DialContext,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ResponseHeaderTimeout: timeout,
-				MaxIdleConns:          100,
-				MaxIdleConnsPerHost:   20,
-				IdleConnTimeout:       90 * time.Second,
-			},
-		}
+	opts := make([]httpc.Option, 0, 5)
+	if cfg.HTTPClient != nil {
+		opts = append(opts, httpc.WithHTTPClient(cfg.HTTPClient))
+	} else {
+		opts = append(opts, httpc.WithTransport(&http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: timeout,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   20,
+			IdleConnTimeout:       90 * time.Second,
+			ForceAttemptHTTP2:     true,
+		}))
 	}
+	opts = append(opts,
+		httpc.WithTimeout(timeout),
+		httpc.WithMaxResponseBytes(maxResp),
+		httpc.WithJSONCodec(json.API),
+	)
 
 	return &Client{
 		provider:         cfg.Provider,
@@ -225,7 +232,7 @@ func NewClient(cfg HTTPConfig) *Client {
 		maxBackoff:       maxBackoff,
 		maxRequestBytes:  maxReq,
 		maxResponseBytes: maxResp,
-		httpClient:       httpClient,
+		httpClient:       httpc.New(opts...),
 	}
 }
 
@@ -300,73 +307,56 @@ func (c *Client) DoJSON(ctx context.Context, method, endpoint string, headers ma
 }
 
 func (c *Client) doOnce(ctx context.Context, method, endpoint string, headers map[string]string, reqBody []byte) (body []byte, status int, retryAfter time.Duration, retryable bool, err error) {
-	var bodyReader io.Reader
+	var bodyArg any
 	if len(reqBody) > 0 {
-		bodyReader = bytes.NewReader(reqBody)
+		// 使用 httpc.RawBody 原样发送已序列化字节，避免被 JSONCodec 当作 []byte 二次编码为 base64
+		bodyArg = httpc.RawBody(reqBody)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
-	if err != nil {
-		return nil, 0, 0, false, &APIError{
-			Provider: c.provider,
-			Message:  "build request failed",
-			Err:      err,
+	respHeaders, raw, statusCode, reqErr := c.httpClient.RequestRawWithHeader(ctx, method, endpoint, headers, bodyArg)
+	if reqErr != nil {
+		if errors.Is(reqErr, httpc.ErrResponseTooLarge) {
+			return nil, statusCode, 0, false, &APIError{
+				Provider:   c.provider,
+				StatusCode: statusCode,
+				Message:    fmt.Sprintf("response size exceeds limit %d bytes", c.maxResponseBytes),
+				Err:        reqErr,
+			}
 		}
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, 0, 0, isRetryableTransportError(ctx, err), &APIError{
+		if statusCode > 0 {
+			return nil, statusCode, 0, isRetryableTransportError(ctx, reqErr), &APIError{
+				Provider:   c.provider,
+				StatusCode: statusCode,
+				Message:    "read response failed",
+				Err:        reqErr,
+			}
+		}
+		retry := !strings.Contains(reqErr.Error(), "httpc: create request:") && isRetryableTransportError(ctx, reqErr)
+		return nil, 0, 0, retry, &APIError{
 			Provider: c.provider,
 			Message:  "http request failed",
-			Err:      err,
-		}
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	limited := io.LimitReader(resp.Body, c.maxResponseBytes+1)
-	raw, readErr := io.ReadAll(limited)
-	if readErr != nil {
-		return nil, resp.StatusCode, 0, isRetryableTransportError(ctx, readErr), &APIError{
-			Provider:   c.provider,
-			StatusCode: resp.StatusCode,
-			Message:    "read response failed",
-			Err:        readErr,
+			Err:      reqErr,
 		}
 	}
 
-	if int64(len(raw)) > c.maxResponseBytes {
-		return nil, resp.StatusCode, 0, false, &APIError{
-			Provider:   c.provider,
-			StatusCode: resp.StatusCode,
-			Message:    fmt.Sprintf("response size exceeds limit %d bytes", c.maxResponseBytes),
-			Err:        ErrResponseTooLarge,
-		}
-	}
-
-	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
-		return raw, resp.StatusCode, 0, false, nil
+	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
+		return raw, statusCode, 0, false, nil
 	}
 
 	msg := ExtractErrorMessage(raw)
 	if msg == "" {
-		msg = http.StatusText(resp.StatusCode)
+		msg = http.StatusText(statusCode)
 	}
 
-	retry := resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode >= http.StatusInternalServerError && resp.StatusCode <= 599)
+	retry := statusCode == http.StatusTooManyRequests || (statusCode >= http.StatusInternalServerError && statusCode <= 599)
 	var after time.Duration
-	if resp.StatusCode == http.StatusTooManyRequests {
-		after = parseRetryAfter(resp.Header.Get("Retry-After"))
+	if statusCode == http.StatusTooManyRequests && respHeaders != nil {
+		after = parseRetryAfter(respHeaders.Get("Retry-After"))
 	}
 
-	return nil, resp.StatusCode, after, retry, &APIError{
+	return nil, statusCode, after, retry, &APIError{
 		Provider:   c.provider,
-		StatusCode: resp.StatusCode,
+		StatusCode: statusCode,
 		Message:    msg,
 	}
 }
