@@ -16,6 +16,7 @@ import (
 	"github.com/gtkit/omnifetch/bocha"
 	"github.com/gtkit/omnifetch/jina"
 	"github.com/gtkit/omnifetch/tavily"
+	"github.com/gtkit/omnifetch/zhipu"
 )
 
 func newMockBochaServer(t *testing.T, status int, body string, hits *atomic.Int32) *httptest.Server {
@@ -66,12 +67,16 @@ func TestNewAggregator_Validation(t *testing.T) {
 	if _, err := NewAggregator(AggregatorConfig{Priority: []ProviderName{ProviderBocha}}); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("want ErrInvalidConfig when priority lacks config, got %v", err)
 	}
+	if _, err := NewAggregator(AggregatorConfig{Priority: []ProviderName{ProviderZhipu}}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("want ErrInvalidConfig when zhipu lacks config, got %v", err)
+	}
 }
 
 func TestNewAggregatorFromEnv(t *testing.T) {
 	t.Setenv(bocha.EnvAPIKey, "")
 	t.Setenv(tavily.EnvAPIKey, "")
 	t.Setenv(jina.EnvAPIKey, "")
+	t.Setenv(zhipu.EnvAPIKey, "")
 
 	if _, err := NewAggregatorFromEnv(ModeFailover); !errors.Is(err, ErrNoProvidersConfigured) {
 		t.Fatalf("want ErrNoProvidersConfigured, got %v", err)
@@ -79,12 +84,13 @@ func TestNewAggregatorFromEnv(t *testing.T) {
 
 	t.Setenv(bocha.EnvAPIKey, "bocha-env-key")
 	t.Setenv(jina.EnvAPIKey, "jina-env-key")
-	agg, err := NewAggregatorFromEnv(ModeFailover, ProviderBocha, ProviderTavily, ProviderJina)
+	t.Setenv(zhipu.EnvAPIKey, "zhipu-env-key")
+	agg, err := NewAggregatorFromEnv(ModeFailover)
 	if err != nil {
 		t.Fatalf("NewAggregatorFromEnv failed: %v", err)
 	}
-	if got := agg.GetSupportedProviders(); !slices.Equal(got, []string{"bocha", "jina"}) {
-		t.Fatalf("want [bocha jina], got %v", got)
+	if got := agg.GetSupportedProviders(); !slices.Equal(got, []string{"bocha", "jina", "zhipu"}) {
+		t.Fatalf("want [bocha jina zhipu], got %v", got)
 	}
 }
 
@@ -203,6 +209,44 @@ func TestAggregator_Failover(t *testing.T) {
 		pErr, ok := errors.AsType[*ProviderError](err)
 		if !ok || pErr.Provider != "bocha" || pErr.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected ProviderError details, got %+v", pErr)
+		}
+	})
+
+	t.Run("builtin zhipu fallback succeeds", func(t *testing.T) {
+		t.Parallel()
+		bochaSrv := newMockBochaServer(t, http.StatusServiceUnavailable, `{"msg":"bocha unavailable"}`, nil)
+		zhipuSrv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"z-1","search_result":[{"title":"Zhipu Fallback","content":"智谱备源命中","link":"https://open.bigmodel.cn"}]}`))
+		}))
+
+		agg, err := NewAggregator(AggregatorConfig{
+			Mode: ModeFailover,
+			Bocha: &bocha.Config{
+				APIKey:     "bk",
+				BaseURL:    "https://example.com",
+				MaxRetries: -1,
+				HTTPClient: bochaSrv.Client(),
+			},
+			Zhipu: &zhipu.Config{
+				APIKey:     "zk",
+				BaseURL:    "http://example.com",
+				HTTPClient: zhipuSrv.Client(),
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		detail, err := agg.SearchDetailed(t.Context(), omniserp.SearchParams{Query: "Go"})
+		if err != nil {
+			t.Fatalf("SearchDetailed failed: %v", err)
+		}
+		if len(detail.Traces) != 2 || detail.Traces[1].Provider != "zhipu" || !detail.Traces[1].Success {
+			t.Fatalf("unexpected traces: %+v", detail.Traces)
+		}
+		if len(detail.Results) != 1 || detail.Results[0].Title != "Zhipu Fallback" {
+			t.Fatalf("unexpected results: %+v", detail.Results)
 		}
 	})
 }

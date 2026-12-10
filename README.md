@@ -125,7 +125,7 @@ results, err := agg.Search(ctx, omniserp.SearchParams{
 })
 ```
 
-> 也可直接使用 `omnifetch.NewAggregatorFromEnv(omnifetch.ModeFailover, omnifetch.ProviderBocha, omnifetch.ProviderTavily)` 从环境变量自动装配已配置 API Key 的源。完整可运行代码见 [examples/failover/main.go](examples/failover/main.go)。
+> 也可直接使用 `omnifetch.NewAggregatorFromEnv(omnifetch.ModeFailover, omnifetch.ProviderBocha, omnifetch.ProviderTavily)`（默认优先级 `bocha -> tavily -> jina -> zhipu`）从环境变量自动装配已配置 API Key 的源，或通过 `Zhipu: &zhipu.Config{...}` 配置智谱。完整可运行代码见 [examples/failover/main.go](examples/failover/main.go)。
 
 ### 3. Fan-Out 并发搜索与 URL 去重合并
 

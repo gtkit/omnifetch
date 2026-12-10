@@ -1,5 +1,5 @@
-// Package omnifetch 为 OmniSerp（github.com/plexusone/omniserp）提供博查（Bocha）、Tavily、Jina
-// 三个搜索源适配器以及支持 Failover / Fan-Out、URL 去重和并发安全内存 TTL 缓存的聚合客户端。
+// Package omnifetch 为 OmniSerp（github.com/plexusone/omniserp）提供博查（Bocha）、Tavily、Jina、
+// 智谱（Zhipu）四个搜索源适配器，以及支持 Failover / Fan-Out、URL 去重和并发安全内存 TTL 缓存的聚合客户端。
 package omnifetch
 
 import (
@@ -21,6 +21,7 @@ import (
 	"github.com/gtkit/omnifetch/internal"
 	"github.com/gtkit/omnifetch/jina"
 	"github.com/gtkit/omnifetch/tavily"
+	"github.com/gtkit/omnifetch/zhipu"
 )
 
 // Mode 定义 Aggregator 的多源调度模式。
@@ -53,6 +54,8 @@ const (
 	ProviderTavily ProviderName = tavily.EngineName
 	// ProviderJina 为 Jina 搜索与网页抓取源。
 	ProviderJina ProviderName = jina.EngineName
+	// ProviderZhipu 为智谱（Zhipu）Web 搜索源。
+	ProviderZhipu ProviderName = zhipu.EngineName
 )
 
 const defaultCacheMaxEntries = 1024
@@ -134,10 +137,11 @@ type ProviderSpec struct {
 // AggregatorConfig 定义顶层聚合客户端的显式配置，不绑定任何外部配置文件。
 type AggregatorConfig struct {
 	Mode            Mode                                           // 调度模式：ModeFailover（默认）或 ModeFanOut
-	Priority        []ProviderName                                 // 启用的内置源顺序，如 [bocha, tavily, jina]
+	Priority        []ProviderName                                 // 启用的内置源顺序，如 [bocha, tavily, jina, zhipu]
 	Bocha           *bocha.Config                                  // 博查显式配置
 	Tavily          *tavily.Config                                 // Tavily 显式配置
 	Jina            *jina.Config                                   // Jina 显式配置
+	Zhipu           *zhipu.Config                                  // 智谱显式配置
 	Providers       []ProviderSpec                                 // 可选：按顺序显式指定引擎或混合内置/自定义引擎
 	Weights         map[ProviderName]float64                       // 可选：fan-out 下各内置源权重，默认 1.0
 	PerProviderTopN int                                            // 可选：fan-out 下每源最多取前 N 条，<=0 不额外截断
@@ -287,11 +291,11 @@ func NewAggregator(cfg AggregatorConfig) (*Aggregator, error) {
 }
 
 // NewAggregatorFromEnv 按给定优先级顺序从环境变量加载已配置的搜索源，构造 Aggregator。
-// 若未传 priority，默认优先级为 bocha -> tavily -> jina。未设置对应 API Key 的搜索源会被自动跳过；
+// 若未传 priority，默认优先级为 bocha -> tavily -> jina -> zhipu。未设置对应 API Key 的搜索源会被自动跳过；
 // 若全部搜索源均未配置，返回 ErrNoProvidersConfigured。
 func NewAggregatorFromEnv(mode Mode, priority ...ProviderName) (*Aggregator, error) {
 	if len(priority) == 0 {
-		priority = []ProviderName{ProviderBocha, ProviderTavily, ProviderJina}
+		priority = []ProviderName{ProviderBocha, ProviderTavily, ProviderJina, ProviderZhipu}
 	}
 
 	var cfg AggregatorConfig
@@ -318,14 +322,20 @@ func NewAggregatorFromEnv(mode Mode, priority ...ProviderName) (*Aggregator, err
 				cfg.Jina = &c
 				active = append(active, ProviderJina)
 			}
+		case ProviderZhipu:
+			if strings.TrimSpace(os.Getenv(zhipu.EnvAPIKey)) != "" {
+				c := zhipu.ConfigFromEnv()
+				cfg.Zhipu = &c
+				active = append(active, ProviderZhipu)
+			}
 		default:
 			return nil, fmt.Errorf("%w: unknown provider %q", ErrInvalidConfig, name)
 		}
 	}
 
 	if len(active) == 0 {
-		return nil, fmt.Errorf("%w: set at least one of %s, %s, %s",
-			ErrNoProvidersConfigured, bocha.EnvAPIKey, tavily.EnvAPIKey, jina.EnvAPIKey)
+		return nil, fmt.Errorf("%w: set at least one of %s, %s, %s, %s",
+			ErrNoProvidersConfigured, bocha.EnvAPIKey, tavily.EnvAPIKey, jina.EnvAPIKey, zhipu.EnvAPIKey)
 	}
 	cfg.Priority = active
 	return NewAggregator(cfg)
@@ -383,6 +393,9 @@ func buildProviders(cfg AggregatorConfig) ([]configuredProvider, error) {
 		if cfg.Jina != nil {
 			order = append(order, ProviderJina)
 		}
+		if cfg.Zhipu != nil {
+			order = append(order, ProviderZhipu)
+		}
 	}
 
 	out := make([]configuredProvider, 0, len(order))
@@ -427,6 +440,11 @@ func buildBuiltinEngine(name ProviderName, cfg AggregatorConfig) (omniserp.Engin
 			return nil, fmt.Errorf("%w: jina enabled in Priority/Providers without Jina config", ErrInvalidConfig)
 		}
 		return jina.New(*cfg.Jina)
+	case ProviderZhipu:
+		if cfg.Zhipu == nil {
+			return nil, fmt.Errorf("%w: zhipu enabled in Priority/Providers without Zhipu config", ErrInvalidConfig)
+		}
+		return zhipu.New(*cfg.Zhipu)
 	default:
 		return nil, fmt.Errorf("%w: unknown builtin provider %q", ErrInvalidConfig, name)
 	}
